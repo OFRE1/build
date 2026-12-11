@@ -20,17 +20,15 @@ jobs:
           fsutil volume diskfree D:
 
       - name: Install depot_tools in D a
-        continue-on-error: true
         shell: cmd
         run: |
           if not exist D:\a\depot_tools (
             git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git D:\a\depot_tools
           )
           set "PATH=D:\a\depot_tools;%PATH%"
-          call gclient
+          call gclient --version
 
       - name: Add depot_tools to PATH
-        continue-on-error: true
         shell: pwsh
         run: |
           "D:\a\depot_tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
@@ -66,7 +64,17 @@ jobs:
         shell: cmd
         run: |
           set "PATH=D:\a\depot_tools;%PATH%"
+          for /f "delims=" %%i in ('where /r D:\a gn.exe 2^>nul') do set "PATH=%%~dpi;%PATH%"
+          if not exist D:\a\depot_tools\gn.exe (
+            if exist D:\a\chromium\src\buildtools\win\gn.exe (
+              copy /y D:\a\chromium\src\buildtools\win\gn.exe D:\a\depot_tools\gn.exe >nul
+            ) else (
+              call cipd install infra/gn/windows-amd64 latest -root D:\a\depot_tools
+            )
+          )
+          set "PATH=D:\a\depot_tools;%PATH%"
           cd /d D:\a\chromium\src
+          where gn
           if not exist out\Release_x86 mkdir out\Release_x86
           (
             echo target_cpu = "x86"
@@ -81,6 +89,7 @@ jobs:
         shell: cmd
         run: |
           set "PATH=D:\a\depot_tools;%PATH%"
+          for /f "delims=" %%i in ('where /r D:\a gn.exe 2^>nul') do set "PATH=%%~dpi;%PATH%"
           cd /d D:\a\chromium\src
           call autoninja -C out\Release_x86 chrome
 
