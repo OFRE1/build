@@ -1,0 +1,113 @@
+name: Build Custom Chromium x86 (Windows)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-chromium-x86:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    env:
+      DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
+
+    steps:
+      - name: Check disk space on C and D
+        continue-on-error: true
+        shell: cmd
+        run: |
+          fsutil volume diskfree C:
+          fsutil volume diskfree D:
+
+      - name: Install depot_tools in D a
+        continue-on-error: true
+        shell: cmd
+        run: |
+          if not exist D:\a\depot_tools (
+            git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git D:\a\depot_tools
+          )
+          set "PATH=D:\a\depot_tools;%PATH%"
+          call gclient
+
+      - name: Add depot_tools to PATH
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          "D:\a\depot_tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Clone forked Chromium repo into D a chromium src
+        shell: cmd
+        run: |
+          if not exist D:\a\chromium mkdir D:\a\chromium
+          if not exist D:\a\chromium\src (
+            git clone --depth=1 https://github.com/${{ github.repository }}.git D:\a\chromium\src
+          )
+
+      - name: Configure gclient and sync dependencies
+        shell: cmd
+        run: |
+          set "PATH=D:\a\depot_tools;%PATH%"
+          cd /d D:\a\chromium
+          (
+            echo solutions = [
+            echo   {
+            echo     "name": "src",
+            echo     "url": "https://github.com/${{ github.repository }}.git",
+            echo     "managed": False,
+            echo     "custom_deps": {},
+            echo     "custom_vars": {},
+            echo   },
+            echo ]
+          ) > .gclient
+          call gclient sync --nohooks --no-history --shallow
+          call gclient runhooks
+
+      - name: Configure GN build args for x86
+        shell: cmd
+        run: |
+          set "PATH=D:\a\depot_tools;%PATH%"
+          cd /d D:\a\chromium\src
+          if not exist out\Release_x86 mkdir out\Release_x86
+          (
+            echo target_cpu = "x86"
+            echo is_debug = false
+            echo symbol_level = 0
+            echo blink_symbol_level = 0
+            echo enable_nacl = false
+          ) > out\Release_x86\args.gn
+          call gn gen out\Release_x86
+
+      - name: Compile chrome exe for x86
+        shell: cmd
+        run: |
+          set "PATH=D:\a\depot_tools;%PATH%"
+          cd /d D:\a\chromium\src
+          call autoninja -C out\Release_x86 chrome
+
+      - name: Package clean x86 Release files to zip
+        shell: pwsh
+        run: |
+          $releaseDir = "D:\a\chromium\src\out\Release_x86"
+          $stagingDir = "D:\a\chromium-release-x86-pkg"
+          $zipPath = "D:\a\chromium-win-x86-release.zip"
+
+          if (-not (Test-Path "$releaseDir\chrome.exe")) {
+            Write-Error "Missing chrome.exe in $releaseDir"
+            exit 1
+          }
+
+          if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          New-Item -ItemType Directory -Path $stagingDir | Out-Null
+
+          $excludeItems = @("obj", "gen", "thinlto-cache", "*.lib", "*.exp", "*.ilk", "*.pdb", "*.ninja", ".ninja_*", "args.gn", "build.ninja*")
+          Get-ChildItem -Path $releaseDir -Exclude $excludeItems | Copy-Item -Destination $stagingDir -Recurse -Force
+
+          Compress-Archive -Path "$stagingDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
+
+      - name: Upload x86 Release zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromium-win-x86-release
+          path: D:/a/chromium-win-x86-release.zip
+          if-no-files-found: error
