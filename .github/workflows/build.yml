@@ -38,7 +38,9 @@ jobs:
         run: |
           if not exist D:\a\chromium mkdir D:\a\chromium
           if not exist D:\a\chromium\src (
-            git clone --depth=1 https://github.com/${{ github.repository }}.git D:\a\chromium\src
+            git clone --depth=1 https://github.com/OFRE1/chromium-sandbox.git D:\a\chromium\src
+            cd /d D:\a\chromium\src
+            git submodule sync --recursive
           )
 
       - name: Configure gclient and sync dependencies
